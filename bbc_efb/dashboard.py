@@ -4,7 +4,10 @@ from collections import Counter, defaultdict
 
 from PySide6.QtCore import QEvent, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QTableWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QProgressBar, QTableWidgetItem,
+    QVBoxLayout, QWidget,
+)
 
 from .aircraft import aircraft_profile
 from .widgets import aircraft_picture, button, card, label, table
@@ -97,7 +100,7 @@ class LandingHistogram(QWidget):
                 left = plot.left() + index * width
                 bar_height = plot.height() * count / peak
                 painter.fillRect(QRectF(left + 4, plot.bottom() - bar_height, width - 8, bar_height),
-                                 QColor("#78CDBD"))
+                                 QColor("#F69955"))
                 painter.setPen(QColor("#A7BBD0"))
                 painter.drawText(QRectF(left, plot.bottom() + 3, width, 18), Qt.AlignmentFlag.AlignCenter, caption)
 
@@ -176,9 +179,13 @@ class Dashboard(QWidget):
         self.types_layout.addWidget(self.types_chart)
         self.types_summary = label("", "muted", wrap=True)
         self.types_layout.addWidget(self.types_summary)
-        self.regions_card, self.regions_layout = card("Operations by region")
-        self.regions_summary = label("", "muted", wrap=True)
-        self.regions_layout.addWidget(self.regions_summary)
+        self.regions_card, regions_layout = card("Operations by region")
+        self.region_rows = QGridLayout()
+        self.region_rows.setColumnStretch(1, 1)
+        regions_layout.addLayout(self.region_rows)
+        self.regions_empty = label("No flights saved.", "muted", wrap=True)
+        regions_layout.addWidget(self.regions_empty)
+        regions_layout.addStretch()
         root.addLayout(self.body_grid)
 
         self.bottom_grid = QGridLayout()
@@ -260,7 +267,7 @@ class Dashboard(QWidget):
             if fields.flown_nm is not None:
                 distances.append(fields.flown_nm)
             if flight.recording is not None:
-                landings += flight.recording.touchdown is not None
+                landings += len(flight.recording.prior_landings) + (flight.recording.touchdown is not None)
             if flight.landing_rate is not None:
                 rates.append(flight.landing_rate)
         self.minutes_by_aircraft = minutes
@@ -276,13 +283,12 @@ class Dashboard(QWidget):
         self._refresh_aircraft()
         self._refresh_breakdown()
         kinds = Counter(flight.fields.flight_kind or "Unknown" for flight in flights)
-        regions = Counter(flight.fields.operating_region or "Unknown" for flight in flights)
         entries = kinds.most_common(len(CHART_COLOURS) - 1)
         if len(kinds) > len(entries):
             entries.append(("Other types", len(flights) - sum(count for _, count in entries)))
         self.types_chart.show_values([count for _, count in entries], str(len(flights)))
         self.types_summary.setText(" · ".join(f"{name} {count}" for name, count in entries) or "No flights saved.")
-        self.regions_summary.setText("\n".join(f"{name}   {count}" for name, count in regions.most_common()) or "No flights saved.")
+        self._refresh_regions(flights)
 
         recent = flights[:5]
         self.recent.setRowCount(len(recent))
@@ -295,6 +301,23 @@ class Dashboard(QWidget):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
                 self.recent.setItem(row, column, item)
+
+    def _refresh_regions(self, flights):
+        self._clear_widgets(self.region_rows)
+        self.regions_empty.setVisible(not flights)
+        regions = Counter(flight.fields.operating_region or "Unknown" for flight in flights)
+        total = len(flights)
+        for row, (name, count) in enumerate(regions.most_common()):
+            share = f"{count / total:.0%}"
+            bar = QProgressBar()
+            bar.setRange(0, total)
+            bar.setValue(count)
+            bar.setTextVisible(False)
+            bar.setAccessibleName(f"{name} share of flights")
+            bar.setToolTip(f"{count:,} of {total:,} flights")
+            self.region_rows.addWidget(label(name, wrap=True), row, 0)
+            self.region_rows.addWidget(bar, row, 1)
+            self.region_rows.addWidget(label(share, "muted"), row, 2, Qt.AlignmentFlag.AlignRight)
 
     def _refresh_aircraft(self):
         self._clear_widgets(self.aircraft_grid)

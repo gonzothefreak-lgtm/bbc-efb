@@ -2,6 +2,12 @@
 
 BBC EFB is a Windows companion app for Microsoft Flight Simulator 2020. Black Box Core exposes simulator data and commands through a shared consumer API. The EFB and Logbook are under development. The first-build scope and current verification evidence are linked below.
 
+## Start here
+
+Read [AGENTS.md](AGENTS.md) for workspace rules, [Decisions and Readiness](sources/08_DECISIONS_AND_READINESS.md#current-first-build-scope) for approved scope, and [Status and Evidence](sources/07_STATUS_AND_EVIDENCE.md) for implementation and test results. The preserved migration handoffs capture an earlier point in the project. The [Source Register](sources/09_SOURCE_REGISTER.md#how-to-read-the-migration-records) explains which decisions changed after migration.
+
+The first internal Windows build targets the whole EFB shell and the full approved Logbook, including automatic Flight Logging from read-only MSFS 2020 telemetry. Black Box Core runs inside the same app. Functional In-Flight modules come after the first-build review, and drop-in modules belong to the second release.
+
 ## Working with this repository
 
 Read the [Core consumer API guide](sources/05_CORE_AND_SIMCONNECT.md#consumer-api-developer-guide) for the available calls, the [function dictionary](sources/10_SIMCONNECT_FUNCTION_DICTIONARY.md) for SimConnect coverage, and the [Core offline test report](reference/01_CODEX_WORK_EVIDENCE/test_artifacts/core_remaining_sdk_batch_offline_2026-11-24/REPORT.md) for verification and prerequisites.
@@ -10,9 +16,7 @@ Launch the offline shell from the workspace root with `python -m bbc_efb` using 
 
 To publish reviewed workspace changes to the private GitHub repository from a Git-authenticated Windows PowerShell session, run `pwsh -File .\publish.ps1 -Message "Describe the change"`. The script checks staged files and local history, commits changes and pushes `main`. First-time Git authentication must be completed using your account's secure credential helper.
 
-Start with [AGENTS.md](AGENTS.md) for workspace rules and [Project Charter](sources/01_PROJECT_CHARTER.md) for product scope. Read [Status and Evidence](sources/07_STATUS_AND_EVIDENCE.md) before proposing implementation. [Decisions and Readiness](sources/08_DECISIONS_AND_READINESS.md) records the next owner decisions.
-
-On 23 November 2026 the owner confirmed Codex Source authority. On 24 November the owner clarified that the first internal Windows build targets the whole EFB shell and the fully functioning Logbook, including automatic Flight Logging. See [Decisions and Readiness](sources/08_DECISIONS_AND_READINESS.md). The two illustrated Word masters remain the detailed UI and Logbook references. The seven other masters, instructions and selected evidence are preserved under `reference/`.
+The two illustrated Word masters remain the detailed UI and Logbook references. The seven text masters, migration instructions and selected evidence are preserved under `reference/`.
 
 | Source | Purpose |
 |---|---|

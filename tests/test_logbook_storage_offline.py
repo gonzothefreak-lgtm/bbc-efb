@@ -1,4 +1,4 @@
-"""Check the yearly manual Logbook store without Qt or the simulator."""
+"""Check the yearly Logbook store and CSV imports without Qt or the simulator."""
 
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
@@ -9,6 +9,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
+from bbc_efb.logbook_data import preview_csv
 from bbc_efb.storage import Flight, FlightFields, FlightStore, RecordConflict, Revision
 
 
@@ -19,6 +20,42 @@ class LogbookStorageOfflineTests(TestCase):
         self.root = Path(folder.name)
         self.store = FlightStore(self.root)
         self.original = FlightFields("2026-12-31", "A320", "YMML", "YSSY", minutes=80)
+
+    def _preview_csv(self, *rows):
+        path = self.root / "fictional-flights.csv"
+        header = "flight_date,aircraft,callsign,departure,arrival,real_departure,registration,source_id"
+        path.write_text("\n".join((header, *rows)) + "\n", encoding="utf-8")
+        return preview_csv(self.store, path)
+
+    def test_csv_holds_both_rows_with_conflicting_arrivals_in_one_file(self):
+        records, rows, changes = self._preview_csv(
+            "2026-12-31,A320,DEMO1,YMML,YSSY,2026-12-31T02:00:00Z,,first",
+            "2026-12-31,A320,DEMO2,YMML,YSSY,2026-12-31T04:00:00Z,,separate",
+            "2026-12-31,A320,DEMO1,YMML,YBBN,2026-12-31T02:03:00Z,,conflict",
+        )
+        self.assertEqual([(number, status) for number, status, _ in rows],
+                         [(2, "Review"), (3, "Add flight"), (4, "Review")])
+        self.assertIn("disagree on arrival", rows[0][2])
+        self.assertIn("disagree on arrival", rows[2][2])
+        self.assertEqual([change.fields.callsign for change in changes], ["DEMO2"])
+        self.assertEqual(records, ())
+        self.assertEqual(self.store.listing(), ([], []))
+
+    def test_csv_still_fills_blanks_and_recognises_repeat_reports(self):
+        flight = self.store.save(replace(self.original, callsign="DEMO1", real_departure="2026-12-31T02:00:00Z"))
+        report = "2026-12-31,A320,DEMO1,YMML,YSSY,2026-12-31T02:03:00Z,VH-DEM,matching"
+        records, rows, changes = self._preview_csv(report)
+        self.assertTrue(rows[0][1].startswith("Fill blanks"))
+        self.assertEqual(self.store.apply_import(records, changes), 1)
+        self.assertEqual(self.store.get(flight.id).fields.registration, "VH-DEM")
+
+        _, rows, changes = self._preview_csv(report)
+        self.assertEqual((rows[0][1], changes), ("Duplicate", []))
+        _, rows, changes = self._preview_csv(
+            "2026-12-31,A320,DEMO1,YMML,YBBN,2026-12-31T02:03:00Z,,conflicting-saved",
+        )
+        self.assertEqual((rows[0][1], changes), ("Review", []))
+        self.assertEqual(self.store.get(flight.id).fields.arrival, "YSSY")
 
     def test_manual_workflow_uses_one_year_file_and_keeps_corrections(self):
         first = self.store.save(self.original)

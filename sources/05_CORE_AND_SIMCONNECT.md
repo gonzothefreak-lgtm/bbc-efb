@@ -33,7 +33,7 @@ Core is the shared generic information gateway. One demand-driven connection sup
 
 The initial target is local MSFS 2020. MSFS 2024 and native simulator validation require separate approval. The supplied simconnect-H v0.7.2 distribution was evaluated for R3.1. The fresh design uses a direct Python binding to the Microsoft x64 SDK. FSUIPC7 integration is deferred beyond C0.1. See [Aircraft and extension boundaries](06_AIRCRAFT_AND_EXTENSIONS.md).
 
-Use the preserved Integration Development Record v0.8 for Q1-Q15 (Q11 withdrawn) and Data Requirements Register v0.4 for the full candidate catalog, including SC-001-016. No live mapping, cadence or aircraft compatibility has been validated. Aircraft identification, position, on-ground state, clocks, pause and touchdown variables are research inputs. Last-touchdown values may be stale from another flight. Simulated receipt timestamps do not establish native sample age.
+Use the preserved Integration Development Record v0.8 for Q1-Q15 (Q11 withdrawn) and Data Requirements Register v0.4 for the full candidate catalog, including SC-001-016. Later parked MSFS 2020 probes verified selected read-only values on the Asobo 747-8i and PMDG 737-800BCF. Broader aircraft compatibility, flight cadence, clock and pause behaviour, and reliable touchdown association still need validation. Last-touchdown values may be stale from another flight. Simulated receipt timestamps do not establish native sample age. [Live probe results](07_STATUS_AND_EVIDENCE.md#development-status-and-evidence)
 
 R3.1 uses separate numeric/string paths, staged demand, generation gating, bounded subscriber queues and per-stream health. Keep the adapter's subsecond limits, event-payload limitations and uncertain native cleanup explicit until validated. Do not share a simulator handle across unrelated clients. Validate approved variables, units, event availability and cadence before relying on them for recording.
 
@@ -154,7 +154,7 @@ This is the implemented internal API, currently labelled `0.1-draft`. Module cod
 
 | Call on the supplied handle | What to expect |
 |---|---|
-| `discover()` and `connection()` | Find capability IDs, data types and units, ordered command parameters, provider support and connection state. Command discovery reflects the host-assigned groups. Provider support is separate from a value being available now. |
+| `discover()` and `connection()` | Find capability IDs, data types and units, ordered command parameters, provider support and connection state. A connected session can include `simulator_name` when identified from its open reply. Command discovery reflects the host-assigned groups. Provider support is separate from a value being available now. |
 | `subscribe(id, interval_ms=…, max_age_ms=…)` | Request a value or event. Returns a subscription and the accepted interval for values. Use the returned subscription ID with `latest()` or `unsubscribe()`. Event subscriptions take no interval or age arguments. |
 | `latest(subscription_id)` | Returns a typed observation with source, session, receipt time, unit and quality. The value is optional. `stale` can carry the last value and its original timestamp. `unavailable` carries a reason. |
 | `poll(limit=128)` | Read your bounded update queue. Handle connection changes and gaps explicitly. Use observation and event IDs to route updates to your module. |

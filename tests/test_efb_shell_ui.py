@@ -1,5 +1,6 @@
 """Exercise the EFB widgets in Qt's offscreen platform on the local runtime."""
 
+from dataclasses import replace
 from importlib.util import find_spec
 import os
 from pathlib import Path
@@ -8,11 +9,13 @@ from threading import Event, get_ident
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from bbc_core import ConnectionState, Core, CoreRequestError
+from bbc_core import AirportReference, ConnectionState, Core, CoreRequestError
 from bbc_core.provider import ProviderError
-from bbc_core.simconnect_abi import Receive, ReceiveId
+from bbc_core.simconnect import SimConnectProvider
+from bbc_core.simconnect_abi import Receive, ReceiveId, ReceiveOpen
 from bbc_core.simulated import SimulatedProvider
-from test_flight_recorder_offline import FlightReplay, RecorderReplay
+from bbc_efb.storage import FlightFields
+from test_flight_recorder_offline import AirportReplay, FlightReplay, RecorderReplay
 from test_simconnect_provider_offline import FakeSdk, packet
 
 
@@ -67,9 +70,17 @@ class EfbShellUiTests(TestCase):
         return window
 
     def click(self, control):
+        from PySide6.QtWidgets import QCheckBox, QStyle, QStyleOptionButton
+
         self.assertTrue(control.isVisible(), control.text())
         self.assertTrue(control.isEnabled(), control.text())
-        self.mouse_click(control, self.left_button)
+        position = control.rect().center()
+        if isinstance(control, QCheckBox):
+            option = QStyleOptionButton()
+            control.initStyleOption(option)
+            indicator = control.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, control)
+            position = indicator.center()
+        self.mouse_click(control, self.left_button, pos=position)
         self.app.processEvents()
 
     def assert_connection_status(self, window, expected):
@@ -178,6 +189,41 @@ class EfbShellUiTests(TestCase):
         self.assertTrue(window.connection_detail.isVisible())
         self.assertEqual(window.connection_detail.text(), error)
         self.assertEqual(window.logging_status.text(), "Flight Logging · Inactive")
+        self.assertTrue(window.close())
+
+    def test_simulator_footer_identifies_msfs_2020_from_open_packet(self):
+        sdk = FakeSdk()
+        sdk.start = [packet(ReceiveOpen, ReceiveId.OPEN, application_name=b"KittyHawk",
+                            application_version_major=11)]
+        core = Core(SimConnectProvider(sdk))
+        self.addCleanup(core.disconnect)
+        reader = core.register_consumer()
+        window = self.open_window(connection_reader=reader)
+        core.connect()
+        self.assertEqual(reader.connection().simulator_name, "MSFS 2020")
+        self.assert_connection_status(window, "SimConnect · Connected to MSFS 2020 (simulated)")
+        self.assertEqual(window.logging_status.text(), "Flight Logging · Inactive")
+        self.assertTrue(window.close())
+
+    def test_simulator_footer_uses_generic_connected_after_unknown_open_packet(self):
+        sdk = FakeSdk()
+        sdk.start = [packet(ReceiveOpen, ReceiveId.OPEN, application_name=b"Microsoft Flight Simulator",
+                            application_version_major=11)]
+        core = Core(SimConnectProvider(sdk))
+        self.addCleanup(core.disconnect)
+        reader = core.register_consumer()
+        window = self.open_window(connection_reader=reader)
+        core.connect()
+        self.assert_connection_status(window, "SimConnect · Connected to MSFS 2020 (simulated)")
+        core.disconnect()
+        self.assertIsNone(reader.connection().simulator_name)
+        self.assert_connection_status(window, "SimConnect · Disconnected (simulated)")
+
+        sdk.start = [packet(ReceiveOpen, ReceiveId.OPEN, application_name=b"Microsoft Flight Simulator",
+                            application_version_major=99, simconnect_version_major=11)]
+        core.connect()
+        self.assertIsNone(reader.connection().simulator_name)
+        self.assert_connection_status(window, "SimConnect · Connected (simulated)")
         self.assertTrue(window.close())
 
     def test_session_host_connects_retries_pumps_and_closes_on_one_worker(self):
@@ -316,6 +362,223 @@ class EfbShellUiTests(TestCase):
         self.assertEqual(reopened.logbook.selected.recording, flight.recording)
         self.assertTrue(reopened.close())
 
+    def test_circuit_history_shows_final_rate_and_details_keep_earlier_landing(self):
+        self.pick_folder()
+        replay = RecorderReplay(self.window.logbook.store, provider=AirportReplay())
+        self.addCleanup(replay.close)
+        replay.depart()
+        replay.provider.reply_airports((AirportReference("XAA1", "YA", 0.004, 0, 5),))
+        replay.feed(22, ground=False, speed=150, brake=False)
+        replay.touch_and_go(33, landing=3)
+        replay.arrive_and_park(56, landing=5)
+        self.assertTrue(self.window.close())
+
+        reopened = self.open_window()
+        self.click(reopened.section_buttons["Logbook"])
+        logbook = reopened.logbook
+        self.assertEqual(logbook.dashboard.metrics[3].text(), "2")
+        self.click(logbook.nav["Flight History"])
+        logbook.history_mode.setCurrentText("Combined")
+        history = logbook.history[1]
+        self.assertEqual(history.rowCount(), 1)
+        self.assertEqual(history.item(0, 2).text(), "XAA1")
+        self.assertEqual(history.item(0, 6).text(), "-300 fpm")
+        self.assertIn("Landing rate -300 fpm", logbook.history_cards.item(0).text())
+        history.selectRow(0)
+        self.click(self.find_button(reopened, "Open flight"))
+        captions = [item.text() for item in logbook.detail.findChildren(self.label_type)]
+        self.assertIn("Detected departure   XAA1   ·   Simulator airport lookup (simulated)", captions)
+        self.assertTrue(any(caption.startswith("Touch-and-go 1   ") and "-180 fpm" in caption for caption in captions))
+        self.assertIn("Landing rate   -300 fpm", captions)
+        self.assertTrue(reopened.close())
+
+    def _record_distance_flight(self):
+        self.pick_folder()
+        store = self.window.logbook.store
+        replay = RecorderReplay(store, provider=AirportReplay())
+        self.addCleanup(replay.close)
+        replay.feed(0, longitude=179.95)
+        replay.feed(1, speed=3, brake=False, longitude=179.95)
+        replay.feed(2, speed=4, brake=False, longitude=179.95)
+        replay.provider.reply_airports((AirportReference("XAA1", "YA", 0, 179.95, 5),))
+        for second, longitude in ((12, 179.95), (32, 179.97), (52, 179.99), (72, -179.99), (92, -179.96)):
+            replay.feed(second, ground=False, speed=170, brake=False, longitude=longitude)
+        replay.feed(112, speed=120, brake=False, longitude=-179.945, landing=3)
+        replay.feed(113, speed=95, brake=False, longitude=-179.945, landing=3)
+        replay.provider.reply_airports((AirportReference("XBB2", "YA", 0, -179.95, 5),))
+        for second in range(114, 119):
+            saved = replay.feed(second, longitude=-179.945, landing=3)
+        return store.get(saved.id)
+
+    def _distance_captions(self, flight):
+        if not self.window.section_buttons["Logbook"].isChecked():
+            self.click(self.window.section_buttons["Logbook"])
+        self.window.logbook.open_details(flight)
+        self.app.processEvents()
+        return [item.text() for item in self.window.logbook.detail.findChildren(self.label_type)]
+
+    def test_distance_uses_saved_airport_points_and_respects_route_corrections(self):
+        saved = self._record_distance_flight()
+        store = self.window.logbook.store
+        saved = store.save(replace(saved.fields, flown_nm=7.5), saved)
+        self.assertEqual((saved.fields.departure, saved.fields.arrival), ("XAA1", "XBB2"))
+        captions = self._distance_captions(saved)
+        self.assertIn("Direct distance   6.0 NM", captions)
+        self.assertIn("Distance flown   7.5 NM", captions)
+        corrected = store.save(replace(saved.fields, actual_arrival="XCC3"), saved)
+        captions = self._distance_captions(corrected)
+        self.assertIn("Direct distance   Unavailable", captions)
+        self.assertIn("Distance flown   7.5 NM", captions)
+
+    def test_distance_prefers_saved_planned_distance_when_coordinates_exist(self):
+        saved = self._record_distance_flight()
+        store = self.window.logbook.store
+        planned = store.save(replace(saved.fields, planned_nm=8.25, flown_nm=7.5), saved)
+        captions = self._distance_captions(planned)
+        self.assertIn("Planned distance   8.25 NM", captions)
+        self.assertIn("Distance flown   7.5 NM", captions)
+        self.assertFalse(any(caption.startswith("Direct distance") for caption in captions))
+
+    def test_distance_is_unavailable_with_airport_codes_only(self):
+        self.pick_folder()
+        flight = self.window.logbook.store.save(FlightFields("2026-11-29", "A320", "YMML", "YSSY"))
+        self.assertIn("Direct distance   Unavailable", self._distance_captions(flight))
+
+    def test_dashboard_panel_visibility_survives_reopen(self):
+        from PySide6.QtWidgets import QCheckBox
+
+        def display_options(window):
+            self.click(window.section_buttons["Settings"])
+            tabs = window.settings_tabs
+            display = next(tabs.widget(index) for index in range(tabs.count()) if tabs.tabText(index) == "Display")
+            tabs.setCurrentWidget(display)
+            self.app.processEvents()
+            return {checkbox.text(): checkbox for checkbox in display.findChildren(QCheckBox)}
+
+        names = ("Show Landing Rate Distribution", "Show Operations by Region")
+        options = display_options(self.window)
+        for name in names:
+            self.assertTrue(options[name].isChecked())
+            self.click(options[name])
+        self.click(self.window.section_buttons["Logbook"])
+        self.assertFalse(self.window.logbook.dashboard.landing_card.isVisible())
+        self.assertFalse(self.window.logbook.dashboard.regions_card.isVisible())
+        self.window.close()
+
+        reopened = self.open_window()
+        self.click(reopened.section_buttons["Logbook"])
+        self.assertFalse(reopened.logbook.dashboard.landing_card.isVisible())
+        self.assertFalse(reopened.logbook.dashboard.regions_card.isVisible())
+        options = display_options(reopened)
+        for name in names:
+            self.assertFalse(options[name].isChecked())
+            self.click(options[name])
+        self.click(reopened.section_buttons["Logbook"])
+        self.assertTrue(reopened.logbook.dashboard.landing_card.isVisible())
+        self.assertTrue(reopened.logbook.dashboard.regions_card.isVisible())
+
+    def test_payload_subtotal_handles_complete_and_missing_weights(self):
+        self.pick_folder()
+        store = self.window.logbook.store
+        fields = FlightFields("2026-11-29", "A320", "YMML", "YSSY", passengers=100, crew=5)
+        flight = store.save(fields)
+        for baggage, freight, expected in (
+            (None, None, "Unknown (Incomplete)"),
+            (None, 0, "0 kg (Incomplete)"),
+            (12.5, 7.5, "20 kg"),
+        ):
+            with self.subTest(baggage=baggage, freight=freight):
+                flight = store.save(replace(fields, baggage_kg=baggage, freight_kg=freight), flight)
+                captions = self._distance_captions(flight)
+                self.assertIn(f"Baggage + freight subtotal   {expected}", captions)
+                self.assertIn("Total payload   Unknown", captions)
+
+    def test_details_overlay_resizes_inside_the_window(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        self.pick_folder()
+        logbook = self.window.logbook
+        flight = logbook.store.save(FlightFields("2026-11-29", "A320", "YMML", "YSSY"))
+        self.click(self.window.section_buttons["Logbook"])
+        self.click(logbook.nav["Flight History"])
+        history_page = logbook.pages["Flight History"]
+        before = history_page.size()
+        logbook.open_details(flight)
+        self.app.processEvents()
+
+        panel = logbook.details_panel
+        self.assertTrue(logbook.details_open and panel.isVisible())
+        self.assertFalse(panel.isWindow())
+        self.assertIs(panel.window(), self.window)
+        self.assertEqual(history_page.size(), before)
+        self.assertTrue(self.window.connection_status.isVisible())
+        self.assertTrue(self.window.logging_status.isVisible())
+
+        grip = logbook.details_grip
+        self.assertTrue(grip.isVisible())
+        original_size = panel.size()
+        window_size = self.window.size()
+        start = grip.rect().center()
+        QTest.mousePress(grip, self.left_button, pos=start)
+        QTest.mouseMove(grip, start - QPoint(85, 60))
+        QTest.mouseRelease(grip, self.left_button, pos=start)
+        self.app.processEvents()
+        self.assertLess(panel.width(), original_size.width())
+        self.assertLess(panel.height(), original_size.height())
+        self.assertEqual(self.window.size(), window_size)
+
+        self.window.resize(500, 540)
+        self.app.processEvents()
+        self.assertTrue(logbook.details_layer.rect().contains(panel.geometry()))
+        self.click(logbook.details_close)
+        self.assertFalse(logbook.details_open)
+
+    def test_details_overlay_closes_to_the_same_history_context(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        self.pick_folder()
+        logbook = self.window.logbook
+        for index in range(36):
+            logbook.store.save(FlightFields("2026-11-29", "A320", "YMML", "YSSY", callsign=f"DEMO{index:02}"))
+        logbook.store.save(FlightFields("2026-11-29", "Q400", "YMML", "YSSY"))
+        logbook.refresh(logbook.store)
+        self.click(self.window.section_buttons["Logbook"])
+        self.click(logbook.nav["Flight History"])
+        search, table, _, _ = logbook.history
+        search.setText("DEMO")
+        logbook.history_status.setCurrentText("Complete")
+        logbook.history_source.setCurrentText("Manual")
+        logbook.history_mode.setCurrentText("Combined")
+        table.selectRow(30)
+        logbook.history_open.setFocus()
+        self.app.processEvents()
+        scrollbars = (table.verticalScrollBar(), logbook.history_cards.verticalScrollBar())
+        for scrollbar in scrollbars:
+            scrollbar.setValue(scrollbar.maximum())
+        positions = tuple(scrollbar.value() for scrollbar in scrollbars)
+        self.assertTrue(all(position > 0 for position in positions))
+        selected_id = logbook.visible_flights[table.currentRow()].id
+
+        logbook.history_open.click()
+        self.app.processEvents()
+        self.assertTrue(logbook.details_open)
+        self.assertFalse(logbook.workspace.isEnabled())
+        self.assertEqual(logbook.selected.id, selected_id)
+        self.assertTrue(logbook.details_close.hasFocus())
+        QTest.keyClick(logbook.details_close, Qt.Key.Key_Escape)
+        self.app.processEvents()
+        self.assertFalse(logbook.details_open)
+        self.assertTrue(logbook.workspace.isEnabled())
+        self.assertIs(logbook.stack.currentWidget(), logbook.pages["Flight History"])
+        self.assertEqual((search.text(), logbook.history_status.currentText(), logbook.history_source.currentText(),
+                          logbook.history_mode.currentText()), ("DEMO", "Complete", "Manual", "Combined"))
+        self.assertEqual(logbook.visible_flights[table.currentRow()].id, selected_id)
+        self.assertEqual(logbook.history_cards.currentRow(), table.currentRow())
+        self.assertEqual(tuple(scrollbar.value() for scrollbar in scrollbars), positions)
+        self.assertTrue(logbook.history_open.hasFocus())
+
     def test_recorder_window_recovers_saved_active_flight_and_can_keep_it_partial(self):
         provider = FlightReplay()
         core = Core(provider)
@@ -329,6 +592,7 @@ class EfbShellUiTests(TestCase):
         self.assertFalse(self.window.auto_logging.isChecked())
         self.assertEqual(self.window.logging_status.text(), "Flight Logging · Inactive")
         self.click(self.window.auto_logging)
+        self.assertTrue(self.window.auto_logging.isChecked())
         self.assertTrue(self.window._recorder_timer.isActive())
         core.pump()
         for second, speed, brake, status in (
@@ -388,6 +652,7 @@ class EfbShellUiTests(TestCase):
         self.pick_folder()
         self.click(self.window.logging_status)
         self.click(self.window.auto_logging)
+        self.assertTrue(self.window.auto_logging.isChecked())
         self.assertFalse(self.window.start_logging.isVisible())
         core.pump()
         provider.frame(30, ground=False, speed=150, brake=False)

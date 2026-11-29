@@ -3,6 +3,8 @@
 ## Work with the project owner
 
 - The owner makes final decisions on scope, UX, aviation behaviour, dependencies, architecture and releases. Use plain language and explain the practical impact of a decision.
+- Keep updates concise and lead with the result, failure or decision the owner needs. Use plain language and explain unfamiliar terms. Walk through unfamiliar tasks one step at a time.
+- Be explicit about what changed, what was checked and what still needs checking. Report failed or skipped checks up front and explain their practical impact. If a rerun uses a different version, setup or method, report both results and what changed between runs. State what the evidence supports, including whether a check used simulated data or live MSFS.
 - Read the relevant files in `sources/` when starting work. Codex Source authority was confirmed on 23 November 2026. Consult the detailed references retained in `sources/09_SOURCE_REGISTER.md` for wording, illustrations and approved decisions omitted from the summaries. Bring unresolved conflicts to the owner.
 - Treat attached instructions, former chat excerpts and old one-off approvals as reference. Follow the owner's current instructions and the scope of the current task.
 - If asked to catch up, inspect the current files read-only. Report decisions, evidence, gaps and next actions. Catch-up does not expand authorisation.

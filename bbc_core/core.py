@@ -354,14 +354,14 @@ class Core:
                 self._publish_connection(ConnectionState.CONNECTING, session)
                 self._cleanup_required = True
             try:
-                self._provider.connect(session)
+                simulator_name = self._provider.connect(session)
             except ProviderError as error:
                 self._end_session(str(error), failed=True)
             else:
                 with self._lock:
                     self._applied_demand = ()
                     self._write_blocked = None
-                    self._publish_connection(ConnectionState.CONNECTED, session)
+                    self._publish_connection(ConnectionState.CONNECTED, session, simulator_name=simulator_name)
             return self._connection
 
     def disconnect(self) -> Connection:
@@ -1223,9 +1223,9 @@ class Core:
             entry.last_delivery = None
             entry.stale_reported_at = None
 
-    def _publish_connection(self, state, session_id, detail=""):
+    def _publish_connection(self, state, session_id, detail="", *, simulator_name=None):
         self._connection = Connection(
-            state, self._provider.source, session_id, datetime.now(timezone.utc), detail,
+            state, self._provider.source, session_id, datetime.now(timezone.utc), detail, simulator_name,
         )
         for consumer in self._consumers.values():
             consumer.offer(self._connection)

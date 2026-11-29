@@ -1,5 +1,7 @@
 """Shared Qt Widgets used by the EFB sections."""
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
@@ -10,16 +12,22 @@ from PySide6.QtWidgets import (
 from .aircraft import aircraft_profile
 
 
+AIRCRAFT_PLACEHOLDER = Path(__file__).with_name("assets") / "aircraft-artwork-placeholder.png"
+
+
 def aircraft_picture(name, *, height, width):
     profile = aircraft_profile(name)
-    if profile is None or not profile.drawing.is_file():
-        return None
-    pixmap = QPixmap(str(profile.drawing))
+    pixmap = QPixmap(str(profile.drawing)) if profile is not None else QPixmap()
+    description = "aircraft artwork in development."
+    if pixmap.isNull():
+        pixmap = QPixmap(str(AIRCRAFT_PLACEHOLDER))
+    else:
+        description = f"Side-view drawing of {profile.name}"
     if pixmap.isNull():
         return None
     widget = QLabel()
     widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    widget.setAccessibleName(f"Side-view drawing of {profile.name}")
+    widget.setAccessibleName(description)
     widget.setPixmap(pixmap.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio,
                                    Qt.TransformationMode.SmoothTransformation))
     return widget

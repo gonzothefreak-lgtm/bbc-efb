@@ -1,6 +1,19 @@
 # Source register and authority
 
-The owner confirmed the Codex Source authority cutover on 23 November 2026. The clean Sources record current decisions. Retain the original masters for approved details, illustrations and history, including the shared aircraft profile library in the illustrated masters and the clean-build and performance regression policy in Project Development Record §17. Later approved paragraphs govern earlier historical wording. The owner resolves substantive discrepancies.
+The owner confirmed the Codex Source authority cutover on 23 November 2026. Use [Decisions and Readiness](08_DECISIONS_AND_READINESS.md#current-first-build-scope) for current scope and [Status and Evidence](07_STATUS_AND_EVIDENCE.md) for implementation and test results. Retain the original masters for approved details, illustrations and history, including the shared aircraft profile library in the illustrated masters and the clean-build and performance regression policy in Project Development Record §17. Later approved decisions govern earlier historical wording. The owner resolves substantive discrepancies.
+
+## How to read the migration records
+
+The [migration handoff](../reference/BBC_EFB_CODEX_MASTER_HANDOFF.md), [chat decision excerpts](../reference/CHAT_DECISIONS_AVAILABLE.md) and migration-era master addenda describe the project during the transfer to Codex. The following decisions changed after those records were prepared.
+
+| Earlier wording | Current owner decision |
+|---|---|
+| Implementation halted during migration | The hold applied to the transfer. The Codex Sources became authoritative on 23 November 2026. Use [AGENTS.md](../AGENTS.md) and the owner’s current instructions for task approvals. |
+| First-build order unsettled or manual-first | After the migration snapshot, the owner initially selected a manual-first internal concept. The 24 November decision set the first whole-EFB build to the full approved Logbook with automatic Flight Logging from read-only MSFS 2020 telemetry. |
+| Split Core before integrating it with the EFB | Core runs inside the first EFB build. The standalone process follows the owner’s first-build review. |
+| Module work parked | The first build uses In-Flight placeholders. Functional modules follow the first build, with drop-in modules planned for the second release. Aircraft-specific integrations remain deferred under the [extension boundaries](06_AIRCRAFT_AND_EXTENSIONS.md). |
+
+## Preserved masters
 
 | Preserved original | Revision | Clean coverage |
 |---|---|---|

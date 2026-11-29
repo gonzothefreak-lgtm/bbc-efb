@@ -3,10 +3,12 @@
 from collections import Counter
 from datetime import datetime, timezone
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QSize, Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QBoxLayout, QButtonGroup, QComboBox, QCompleter, QDateEdit, QDialog, QDoubleSpinBox, QFormLayout, QGridLayout, QHBoxLayout,
-    QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QSpinBox, QSplitter, QStackedWidget, QTabWidget, QTableWidgetItem,
+    QBoxLayout, QButtonGroup, QComboBox, QCompleter, QDateEdit, QDialog, QDoubleSpinBox, QFormLayout, QFrame,
+    QGridLayout, QHBoxLayout, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QSizeGrip, QSpinBox,
+    QStackedWidget, QTabWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -120,7 +122,11 @@ class Logbook(QWidget):
         self.editing = None
         self.visible_flights = []
         self.active_section = "Dashboard"
-        self.section_layout = QHBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.workspace = QWidget(self)
+        outer.addWidget(self.workspace)
+        self.section_layout = QHBoxLayout(self.workspace)
         self.section_layout.setContentsMargins(12, 12, 12, 12)
         self.sidebar, sidebar_layout = card("Logbook")
         self.sidebar.setObjectName("sidebar")
@@ -138,10 +144,7 @@ class Logbook(QWidget):
         self._narrow_sidebar = None
         self._layout_sidebar(self.width())
         self.stack = QStackedWidget()
-        self.splitter = QSplitter()
-        self.splitter.setChildrenCollapsible(False)
-        self.splitter.addWidget(self.stack)
-        self.section_layout.addWidget(self.splitter, 1)
+        self.section_layout.addWidget(self.stack, 1)
         self.pages = {}
         self.dashboard = Dashboard(self.new_flight, self.navigate, lambda row: self.open_details(self.flights[row]))
         self.add_page("Dashboard", self.dashboard)
@@ -156,10 +159,7 @@ class Logbook(QWidget):
         black_box_layout.addStretch()
         self.add_page("Black Box Recorder", black_box)
         self.statistics = self.create_statistics()
-        self.detail, self.detail_layout = page()
-        self.pages["Details"] = scroll(self.detail)
-        self.splitter.addWidget(self.pages["Details"])
-        self.pages["Details"].hide()
+        self._create_details_overlay()
         self.editor = FlightEditor(self.save_flight, self.cancel_edit)
         self.add_page("Editor", self.editor)
         self.refresh(None)
@@ -177,8 +177,6 @@ class Logbook(QWidget):
         self._narrow_sidebar = narrow
         self.section_layout.setDirection(QBoxLayout.Direction.TopToBottom if narrow else
                                          QBoxLayout.Direction.LeftToRight)
-        if hasattr(self, "splitter"):
-            self.splitter.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
         self.sidebar.setMinimumWidth(0 if narrow else 174)
         self.sidebar.setMaximumWidth(16777215 if narrow else 174)
         for index, control in enumerate(self.nav.values()):
@@ -189,6 +187,8 @@ class Logbook(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._layout_sidebar(event.size().width())
+        if hasattr(self, "details_layer") and self.details_open:
+            self._fit_details_overlay()
 
     def navigate(self, name):
         if not self.can_leave_editor():
@@ -197,8 +197,69 @@ class Logbook(QWidget):
         if name in self.nav:
             self.active_section = name
             self.nav[name].setChecked(True)
-        self.pages["Details"].hide()
+        self.close_details()
         self.stack.setCurrentWidget(self.pages[name])
+
+    def _create_details_overlay(self):
+        self.details_layer = QFrame(self)
+        self.details_layer.setObjectName("flightDetailsBackdrop")
+        self.details_panel = QFrame(self.details_layer, Qt.WindowType.SubWindow)
+        self.details_panel.setObjectName("flightDetailsPanel")
+        panel_layout = QVBoxLayout(self.details_panel)
+        panel_layout.setContentsMargins(16, 12, 12, 5)
+        header = QHBoxLayout()
+        header.addWidget(label("Flight Details", "heading"), 1)
+        header.addWidget(button("Edit flight", lambda: self.start_editor(self.selected), "primary"))
+        self.details_close = button("Close", self.close_details)
+        self.details_close.setAccessibleName("Close Flight Details")
+        header.addWidget(self.details_close)
+        panel_layout.addLayout(header)
+
+        self.detail, self.detail_layout = page()
+        self.pages["Details"] = scroll(self.detail)
+        panel_layout.addWidget(self.pages["Details"], 1)
+        self.details_grip = QSizeGrip(self.details_panel)
+        self.details_grip.setToolTip("Resize Flight Details")
+        self.details_grip.setAccessibleName("Resize Flight Details")
+        panel_layout.addWidget(self.details_grip, 0, Qt.AlignmentFlag.AlignRight)
+        shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.details_panel)
+        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        shortcut.activated.connect(self.close_details)
+        self._details_return_focus = None
+        self._details_scroll_positions = ()
+        self.details_layer.hide()
+
+    @property
+    def details_open(self):
+        return not self.details_layer.isHidden()
+
+    def close_details(self):
+        if not self.details_open:
+            return
+        self.details_layer.hide()
+        self.workspace.setEnabled(True)
+        focus = self._details_return_focus
+        self._details_return_focus = None
+        if focus is not None and focus.isVisible():
+            focus.setFocus(Qt.FocusReason.OtherFocusReason)
+        for scrollbar, value in self._details_scroll_positions:
+            scrollbar.setValue(value)
+        self._details_scroll_positions = ()
+
+    def _fit_details_overlay(self, *, opening=False):
+        self.details_layer.setGeometry(self.rect())
+        available = self.details_layer.rect().adjusted(10, 10, -10, -10)
+        panel = self.details_panel
+        minimum = QSize(460, 295).boundedTo(available.size())
+        panel.setMinimumSize(minimum)
+        panel.setMaximumSize(available.size())
+        if opening:
+            target = QSize(round(available.width() * 0.84), round(available.height() * 0.84)).boundedTo(QSize(940, 680))
+        else:
+            target = panel.size()
+        panel.resize(target.boundedTo(available.size()).expandedTo(minimum))
+        panel.move(available.center() - panel.rect().center())
+        panel.setMaximumSize(available.right() - panel.x() + 1, available.bottom() - panel.y() + 1)
 
     def create_statistics(self):
         root, layout = page()
@@ -369,7 +430,7 @@ class Logbook(QWidget):
             QMessageBox.warning(self, "Could not acknowledge recording gap", str(error))
             return
         self.refresh(self.store)
-        if self.selected and self.selected.id == flight_id and not self.pages["Details"].isHidden():
+        if self.selected and self.selected.id == flight_id and self.details_open:
             self.open_details(saved)
 
     @staticmethod
@@ -392,9 +453,8 @@ class Logbook(QWidget):
             values = (fields.flight_date, fields.aircraft, fields.departure, fields.visited_arrival,
                       fields.callsign or "—", duration)
             if show_landing_rate:
-                rate = flight.landing_rate
                 status = Logbook._status(flight)
-                values += ("—" if rate is None else f"{rate:g} fpm", status)
+                values += (Logbook._history_landing_rate(flight), status)
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setToolTip(f"{value} ({fields.aircraft_code})" if column == 1 and fields.aircraft_code else value)
@@ -429,9 +489,11 @@ class Logbook(QWidget):
         selected_row = -1
         for row, flight in enumerate(self.visible_flights):
             fields = flight.fields
+            rate = self._history_landing_rate(flight)
+            landing = f"   ·   Landing rate {rate}" if rate != "—" else ""
             self.history_cards.addItem(
                 f"{fields.departure} → {fields.visited_arrival}   ·   {fields.aircraft}\n"
-                f"{fields.flight_date}   ·   {fields.callsign or 'No callsign'}   ·   {self._status(flight)}"
+                f"{fields.flight_date}   ·   {fields.callsign or 'No callsign'}   ·   {self._status(flight)}{landing}"
             )
             if flight.id == selected_id:
                 history_table.selectRow(row)
@@ -447,6 +509,13 @@ class Logbook(QWidget):
             self.load_error or (f"{len(self.visible_flights)} of {len(self.flights)} saved flights"
                                 if self.store else "Choose a local data folder in Settings.")
         )
+
+    @staticmethod
+    def _history_landing_rate(flight):
+        rate = flight.landing_rate
+        if rate is not None:
+            return f"{rate:g} fpm"
+        return "Unavailable" if flight.recording and flight.recording.prior_landings else "—"
 
     @staticmethod
     def _source(flight):
@@ -484,11 +553,6 @@ class Logbook(QWidget):
         self.selected = flight
         fields = flight.fields
         self.clear_layout(self.detail_layout)
-        top = QHBoxLayout()
-        top.addWidget(button("Back", lambda: self.navigate(self.active_section)))
-        top.addWidget(label("Flight Details", "heading"), 1)
-        top.addWidget(button("Edit flight", lambda: self.start_editor(flight), "primary"))
-        self.detail_layout.addLayout(top)
         profile, profile_layout = card(f"{fields.departure}  →  {fields.visited_arrival}")
         profile_layout.addWidget(label(f"{fields.aircraft}  ·  {fields.flight_date}", "metric", wrap=True))
         aircraft = aircraft_profile(fields.aircraft)
@@ -522,14 +586,24 @@ class Logbook(QWidget):
             ("Real departure", self._timestamp(fields.real_departure) if fields.real_departure else "Unknown"),
         ):
             overview_layout.addWidget(label(f"{caption}   {value}", wrap=True))
+        if recording is not None:
+            source = "Simulator airport lookup (simulated)" if recording.simulated else "Simulator airport lookup"
+            for endpoint, code in (("departure", recording.detected_departure), ("arrival", recording.detected_arrival)):
+                if code is not None:
+                    overview_layout.addWidget(label(f"Detected {endpoint}   {code}   ·   {source}", wrap=True))
         overview_layout.addStretch()
         tabs.addTab(scroll(overview), "Overview")
         black_box, measurements = card("Flight evidence")
         if recording is not None:
-            for caption, value in (
-                ("Gate out", recording.gate_out), ("Takeoff", recording.takeoff),
-                ("Touchdown", recording.touchdown), ("Gate in", recording.gate_in),
-            ):
+            for caption, value in (("Gate out", recording.gate_out), ("Takeoff", recording.takeoff)):
+                measurements.addWidget(label(f"{caption}   {self._sim_timestamp(value)}", wrap=True))
+            for index, landing in enumerate(recording.prior_landings, 1):
+                rate = landing.landing_rate_fpm
+                reading = "Unavailable" if rate is None else f"{rate:g} fpm"
+                measurements.addWidget(label(
+                    f"Touch-and-go {index}   {self._sim_timestamp(landing.touchdown)}   ·   {reading}", wrap=True,
+                ))
+            for caption, value in (("Touchdown", recording.touchdown), ("Gate in", recording.gate_in)):
                 measurements.addWidget(label(f"{caption}   {self._sim_timestamp(value)}", wrap=True))
             if recording.manual_start is not None:
                 measurements.addWidget(label(f"Logging started   {self._sim_timestamp(recording.manual_start)}", wrap=True))
@@ -557,14 +631,27 @@ class Logbook(QWidget):
         measurements.addStretch()
         tabs.addTab(scroll(black_box), "Black Box")
         operations, operations_layout = card("Operations")
+        if fields.planned_nm is None:
+            distance_title = "Direct distance"
+            direct_nm = flight.direct_distance_nm
+            route_distance = "Unavailable" if direct_nm is None else f"{direct_nm:,.1f} NM"
+        else:
+            distance_title = "Planned distance"
+            route_distance = f"{fields.planned_nm} NM"
         for caption, value, unit in (
             ("Flight type", fields.flight_kind, ""), ("Operating region", fields.operating_region, ""),
-            ("Planned distance", fields.planned_nm, " NM"), ("Flown distance", fields.flown_nm, " NM"),
+            (distance_title, route_distance, ""), ("Distance flown", fields.flown_nm, " NM"),
             ("Crew", fields.crew, ""), ("Passengers", fields.passengers, ""),
             ("Baggage", fields.baggage_kg, " kg"), ("Freight", fields.freight_kg, " kg"),
         ):
             shown = "Unknown" if value in (None, "") else f"{value}{unit}"
             operations_layout.addWidget(label(f"{caption}   {shown}", wrap=True))
+        cargo_weights = [weight for weight in (fields.baggage_kg, fields.freight_kg) if weight is not None]
+        subtotal = f"{sum(cargo_weights):g} kg" if cargo_weights else "Unknown"
+        if len(cargo_weights) < 2:
+            subtotal += " (Incomplete)"
+        operations_layout.addWidget(label(f"Baggage + freight subtotal   {subtotal}", wrap=True))
+        operations_layout.addWidget(label("Total payload   Unknown", wrap=True))
         operations_layout.addStretch()
         tabs.addTab(scroll(operations), "Operations")
         notes, _ = card("Notes", fields.notes or "No notes entered.")
@@ -604,9 +691,20 @@ class Logbook(QWidget):
         tabs.addTab(scroll(notes), "Notes")
         tabs.addTab(scroll(history), "Record History")
         self.stack.setCurrentWidget(self.pages[self.active_section])
-        if self.pages["Details"].isHidden():
-            self.pages["Details"].show()
-            self.splitter.setSizes([2, 3])
+        if not self.details_open:
+            focus = self.focusWidget()
+            if focus in (self.history_open, self.history[0], self.history[1], self.history_cards):
+                self._details_return_focus = focus
+            if self.active_section == "Flight History":
+                views = (self.pages["Flight History"], self.history[1], self.history_cards)
+                self._details_scroll_positions = tuple(
+                    (bar, bar.value()) for view in views for bar in (view.verticalScrollBar(), view.horizontalScrollBar())
+                )
+            self._fit_details_overlay(opening=True)
+            self.workspace.setEnabled(False)
+            self.details_layer.show()
+            self.details_layer.raise_()
+            self.details_close.setFocus(Qt.FocusReason.OtherFocusReason)
         self.pages["Details"].verticalScrollBar().setValue(0)
 
     def _show_landing_replay(self, flight):
@@ -657,7 +755,7 @@ class Logbook(QWidget):
         if self.store is None or self.load_error:
             return
         self.editing = flight
-        self.pages["Details"].hide()
+        self.close_details()
         self.stack.setCurrentWidget(self.pages["Editor"])
         self.pages["Editor"].verticalScrollBar().setValue(0)
         self.editor.open(flight)

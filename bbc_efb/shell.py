@@ -19,8 +19,7 @@ from .storage import FlightStore
 from .widgets import button, card, label, page, scroll, table
 
 
-ICON_PATH = (Path(__file__).resolve().parent.parent / "reference" / "04_REFERENCE_ASSETS"
-             / "BBC EFB Teasers" / "Recorder Corner Icon.png")
+ICON_PATH = Path(__file__).with_name("assets") / "recorder-corner-icon.png"
 
 
 def status_dot(colour):
@@ -296,6 +295,24 @@ class EfbWindow(QMainWindow):
         privacy_layout.addWidget(retention)
         privacy_layout.addStretch()
         self.settings_tabs.addTab(scroll(privacy), "Flight Logging & Privacy")
+
+        display, display_layout = page()
+        display_layout.setContentsMargins(12, 12, 12, 12)
+        dashboard, dashboard_layout = card("Logbook Dashboard")
+        for caption, key, panel in (
+            ("Show Landing Rate Distribution", "logbook/showLandingRateDistribution", self.logbook.dashboard.landing_card),
+            ("Show Operations by Region", "logbook/showOperationsByRegion", self.logbook.dashboard.regions_card),
+        ):
+            checkbox = QCheckBox(caption)
+            visible = self.settings.value(key, True, bool)
+            checkbox.setChecked(visible)
+            panel.setVisible(visible)
+            checkbox.toggled.connect(panel.setVisible)
+            checkbox.toggled.connect(lambda checked, setting=key: self.settings.setValue(setting, checked))
+            dashboard_layout.addWidget(checkbox, alignment=Qt.AlignmentFlag.AlignLeft)
+        display_layout.addWidget(dashboard)
+        display_layout.addStretch()
+        self.settings_tabs.addTab(scroll(display), "Display")
         return view
 
     def _import_logbook(self):
@@ -529,6 +546,9 @@ class EfbWindow(QMainWindow):
             ConnectionState.CONNECTED: ("Connected", "#60c89c", "Black Box Core has an active connection."),
             ConnectionState.ERROR: ("Error · Connection failed", "#ff776f", "Black Box Core could not open or maintain the connection."),
         }[state]
+        if state is ConnectionState.CONNECTED and connection.simulator_name:
+            status = f"Connected to {connection.simulator_name}"
+            summary = f"Black Box Core is connected to {connection.simulator_name}."
         if connection is not None and connection.source.simulated:
             status += " (simulated)"
             summary = "Simulated connection. " + summary
@@ -594,7 +614,7 @@ class EfbWindow(QMainWindow):
         self.settings.sync()
         self.logbook.use_local_time = mode == "local"
         self.logbook._render_gaps()
-        if self.logbook.selected is not None and not self.logbook.pages["Details"].isHidden():
+        if self.logbook.selected is not None and self.logbook.details_open:
             self.logbook.open_details(self.logbook.selected)
 
     def toggle_maximised(self):

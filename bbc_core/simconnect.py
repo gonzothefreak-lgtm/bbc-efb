@@ -209,7 +209,7 @@ class SimConnectProvider:
         return (operation in OPERATIONS or operation in ADVANCED_OPERATIONS
                 or operation in (CLIENT_DATA_WRITE, SIMVAR_WRITE, CLIENT_EVENT_SEND))
 
-    def connect(self, session_id):
+    def connect(self, session_id) -> str | None:
         if self._handle is not None:
             raise ProviderError("A previous SimConnect handle has not been closed.")
         self._reset()
@@ -221,7 +221,7 @@ class SimConnectProvider:
             if packet is None:
                 sleep(0.005)
             elif packet[0] == ReceiveId.OPEN:
-                self._struct(ReceiveOpen, packet[1])
+                opened = self._struct(ReceiveOpen, packet[1])
                 self._inputs = SimConnectInputEvents(
                     session_id, self._call, lambda: self._sdk.last_packet_id(self._handle),
                     self._new_id, self._offer, self._retain_aircraft_lifecycle,
@@ -243,7 +243,12 @@ class SimConnectProvider:
                     self._new_id, self._offer, self._reading, self._simvar_encoding,
                 )
                 self._ready = True
-                return
+                application = opened.application_name.strip().lower()
+                if opened.application_version_major == 11 and application in (
+                    b"kittyhawk", b"microsoft flight simulator", b"microsoft flight simulator 2020",
+                ):
+                    return "MSFS 2020"
+                return None
             elif packet[0] == ReceiveId.QUIT:
                 raise ProviderError("MSFS quit before confirming SimConnect OPEN.")
             elif packet[0] == ReceiveId.EXCEPTION:

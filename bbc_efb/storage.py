@@ -4,17 +4,25 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timezone
 import json
-from math import isfinite
+from math import asin, cos, isfinite, radians, sin, sqrt
 import os
 from pathlib import Path
+from re import fullmatch
 from tempfile import NamedTemporaryFile
 from uuid import UUID, uuid4
 
 from .aircraft import aircraft_identity, aircraft_type_code
 
 
+_MEAN_EARTH_RADIUS_NM = 3440.065
+
+
 class RecordConflict(ValueError):
     """The record changed since it was opened."""
+
+
+def _valid_airport_code(value):
+    return isinstance(value, str) and value != "UNKNOWN" and fullmatch(r"[A-Z0-9]{1,7}", value) is not None
 
 
 @dataclass(frozen=True)
@@ -97,12 +105,36 @@ class RecordingGap:
 
 
 @dataclass(frozen=True)
+class AirportCoordinates:
+    latitude_deg: float
+    longitude_deg: float
+
+    def validated(self):
+        if any(type(value) not in (int, float) or not isfinite(value)
+               for value in (self.latitude_deg, self.longitude_deg)) or not (
+            -90 <= self.latitude_deg <= 90 and -180 <= self.longitude_deg <= 180
+        ):
+            raise ValueError("Invalid simulator airport reference coordinates.")
+
+    def distance_nm_to(self, other):
+        latitude, other_latitude = radians(self.latitude_deg), radians(other.latitude_deg)
+        latitude_delta = other_latitude - latitude
+        longitude_delta = radians((other.longitude_deg - self.longitude_deg + 180) % 360 - 180)
+        haversine = sin(latitude_delta / 2) ** 2 + cos(latitude) * cos(other_latitude) * sin(longitude_delta / 2) ** 2
+        return 2 * _MEAN_EARTH_RADIUS_NM * asin(sqrt(min(1.0, haversine)))
+
+
+@dataclass(frozen=True)
 class RecordingCheckpoint:
     sim_time: float
     latitude: float
     longitude: float
     on_ground: bool
     takeoff_elapsed: float | None
+    circuit_takeoff_elapsed: float | None = None
+    prior_airborne_seconds: float = 0.0
+    arrival_candidate: str | None = None
+    arrival_candidate_coordinates: AirportCoordinates | None = None
 
     def validated(self):
         numbers = (self.sim_time, self.latitude, self.longitude)
@@ -111,10 +143,23 @@ class RecordingCheckpoint:
             and -180 <= self.longitude <= 180 and type(self.on_ground) is bool
         ):
             raise ValueError("Invalid Recorder checkpoint position or clock.")
-        value = self.takeoff_elapsed
-        if value is not None and (type(value) not in (int, float) or not isfinite(value) or value < 0):
+        offsets = (self.takeoff_elapsed, self.circuit_takeoff_elapsed, self.prior_airborne_seconds)
+        if any(value is not None and (type(value) not in (int, float) or not isfinite(value) or value < 0)
+               for value in offsets) or self.prior_airborne_seconds is None:
             raise ValueError("Invalid Recorder takeoff checkpoint.")
+        if self.arrival_candidate is not None and not _valid_airport_code(self.arrival_candidate):
+            raise ValueError("Invalid arrival airport checkpoint.")
+        if self.arrival_candidate_coordinates is not None:
+            if self.arrival_candidate is None:
+                raise ValueError("Arrival airport coordinates require a candidate airport.")
+            self.arrival_candidate_coordinates.validated()
         return self
+
+
+@dataclass(frozen=True)
+class LandingEvent:
+    touchdown: str
+    landing_rate_fpm: float | None = None
 
 
 @dataclass(frozen=True)
@@ -132,29 +177,57 @@ class FlightRecording:
     manual_start: str | None = None
     manual_start_airborne: bool = False
     manual_stop: str | None = None
+    prior_landings: tuple[LandingEvent, ...] = ()
+    detected_departure: str | None = None
+    detected_arrival: str | None = None
+    departure_coordinates: AirportCoordinates | None = None
+    arrival_coordinates: AirportCoordinates | None = None
 
     def validated(self):
         times = [datetime.fromisoformat(value) for value in (
-            self.gate_out, self.manual_start, self.takeoff, self.touchdown, self.gate_in, self.manual_stop,
+            self.gate_out, self.manual_start, self.takeoff,
+            self.touchdown, self.gate_in, self.manual_stop,
         ) if value is not None]
         if (bool(self.gate_out) == bool(self.manual_start)
                 or type(self.manual_start_airborne) is not bool
                 or self.manual_start_airborne and (not self.manual_start or self.takeoff is not None)
-                or self.touchdown is not None and self.takeoff is None and not self.manual_start_airborne
+                or (self.touchdown is not None or self.prior_landings) and self.takeoff is None and not self.manual_start_airborne
                 or self.gate_in is not None and self.touchdown is None
                 or self.gate_in is not None and self.manual_stop is not None
                 or any(value.utcoffset() is None for value in times) or times != sorted(times)):
             raise ValueError("Recorded simulator event times must be ordered and have a time zone.")
+        if self.prior_landings:
+            start = self.takeoff or self.manual_start
+            finish = self.touchdown or self.manual_stop
+            landing_times = [datetime.fromisoformat(landing.touchdown) for landing in self.prior_landings]
+            if (any(stamp.utcoffset() is None for stamp in landing_times)
+                    or any(left >= right for left, right in zip(landing_times, landing_times[1:]))
+                    or datetime.fromisoformat(start) >= landing_times[0]
+                    or finish is not None and landing_times[-1] >= datetime.fromisoformat(finish)):
+                raise ValueError("Earlier circuit landings must be in order between takeoff and the final event.")
         durations = (self.airborne_seconds, self.block_seconds)
         if any(type(value) not in (float, int) or not isfinite(value) for value in durations) or not (
             0 <= self.airborne_seconds <= self.block_seconds
         ):
             raise ValueError("Invalid recorded flight durations.")
-        rate = self.landing_rate_fpm
-        if (rate is not None and (type(rate) not in (float, int) or not isfinite(rate) or rate > 0)
+        rates = (self.landing_rate_fpm, *(landing.landing_rate_fpm for landing in self.prior_landings))
+        if (any(rate is not None and (type(rate) not in (float, int) or not isfinite(rate) or rate > 0)
+                for rate in rates)
                 or not isinstance(self.provider, str) or not self.provider.strip()
                 or type(self.simulated) is not bool):
             raise ValueError("Invalid recording source or landing rate.")
+        if self.detected_departure is not None and (
+            self.manual_start_airborne or not _valid_airport_code(self.detected_departure)
+        ):
+            raise ValueError("Invalid recorded departure airport.")
+        if self.detected_arrival is not None and (self.gate_in is None or not _valid_airport_code(self.detected_arrival)):
+            raise ValueError("Invalid recorded arrival airport.")
+        for code, coordinates in ((self.detected_departure, self.departure_coordinates),
+                                  (self.detected_arrival, self.arrival_coordinates)):
+            if coordinates is not None:
+                if code is None:
+                    raise ValueError("Airport coordinates require a detected airport.")
+                coordinates.validated()
         for gap in self.gaps:
             after = datetime.fromisoformat(gap.after)
             before = datetime.fromisoformat(gap.before) if gap.before is not None else None
@@ -166,9 +239,18 @@ class FlightRecording:
     def validate_checkpoint(self, checkpoint):
         checkpoint.validated()
         takeoff = checkpoint.takeoff_elapsed
+        circuit_takeoff = checkpoint.circuit_takeoff_elapsed
+        prior_airborne = checkpoint.prior_airborne_seconds
+        current_takeoff = takeoff if circuit_takeoff is None else circuit_takeoff
         if (self.gate_in is not None or self.manual_stop is not None
+                or checkpoint.arrival_candidate is not None and self.touchdown is None
                 or (self.takeoff is not None or self.manual_start_airborne) != (takeoff is not None)
-                or takeoff is not None and takeoff + self.airborne_seconds > self.block_seconds + 1e-6):
+                or bool(self.prior_landings) != (circuit_takeoff is not None)
+                or circuit_takeoff is None and prior_airborne != 0
+                or circuit_takeoff is not None and (takeoff is None or takeoff + prior_airborne > circuit_takeoff + 1e-6)
+                or prior_airborne > self.airborne_seconds
+                or current_takeoff is not None
+                and current_takeoff + self.airborne_seconds - prior_airborne > self.block_seconds + 1e-6):
             raise ValueError("The Recorder checkpoint does not match its flight events.")
 
 
@@ -192,9 +274,18 @@ class Flight:
 
     @property
     def landing_rate(self):
-        if self.recording is not None and self.recording.landing_rate_fpm is not None:
+        if self.recording is not None and (self.recording.landing_rate_fpm is not None or self.recording.prior_landings):
             return self.recording.landing_rate_fpm
         return self.reported_landing_rate
+
+    @property
+    def direct_distance_nm(self):
+        recording = self.recording
+        if (recording is None or recording.departure_coordinates is None or recording.arrival_coordinates is None
+                or self.fields.departure != recording.detected_departure
+                or self.fields.visited_arrival != recording.detected_arrival):
+            return None
+        return recording.departure_coordinates.distance_nm_to(recording.arrival_coordinates)
 
     @property
     def pending_gaps(self):
@@ -257,13 +348,21 @@ class FlightStore:
         if recording is not None:
             recording = dict(recording)
             recording["gaps"] = tuple(RecordingGap(**gap) for gap in recording.get("gaps", ()))
+            recording["prior_landings"] = tuple(LandingEvent(**event) for event in recording.get("prior_landings", ()))
+            for key in ("departure_coordinates", "arrival_coordinates"):
+                if recording.get(key) is not None:
+                    recording[key] = AirportCoordinates(**recording[key])
             recording = FlightRecording(**recording).validated()
             if (status == "complete") != (recording.gate_in is not None):
                 raise ValueError("Flight status does not match its recorded events.")
         if manual_hold is not None:
             FlightStore._validate_manual_hold(recording, manual_hold)
         if checkpoint is not None:
-            checkpoint = RecordingCheckpoint(**checkpoint)
+            checkpoint_fields = dict(checkpoint)
+            coordinates = checkpoint_fields.get("arrival_candidate_coordinates")
+            if coordinates is not None:
+                checkpoint_fields["arrival_candidate_coordinates"] = AirportCoordinates(**coordinates)
+            checkpoint = RecordingCheckpoint(**checkpoint_fields)
             recording.validate_checkpoint(checkpoint)
         revisions = []
         for item in payload["revisions"]:
@@ -503,10 +602,15 @@ class FlightStore:
                     raise RecordConflict("This recording changed. Reopen it before continuing.")
                 # Keep pilot corrections while advancing the saved capture.
                 revisions = current.revisions
+                revised = current.fields
+                if recording.detected_departure and all(item.fields.departure == "UNKNOWN" for item in revisions):
+                    revised = replace(revised, departure=recording.detected_departure)
+                if recording.detected_arrival and all(item.fields.arrival == "UNKNOWN" for item in revisions):
+                    revised = replace(revised, arrival=recording.detected_arrival)
                 if not any(revision.fields.minutes is not None for revision in revisions):
-                    revised = replace(current.fields, minutes=fields.minutes)
-                    if revised != current.fields:
-                        revisions += (Revision(datetime.now(timezone.utc).isoformat(timespec="seconds"), revised),)
+                    revised = replace(revised, minutes=fields.minutes)
+                if revised != current.fields:
+                    revisions += (Revision(datetime.now(timezone.utc).isoformat(timespec="seconds"), revised),)
                 flight = replace(current, revisions=revisions, status=status, recording=recording,
                                  checkpoint=checkpoint, manual_hold=manual_hold)
             year = flight.fields.flight_date[:4]

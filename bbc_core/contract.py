@@ -106,6 +106,7 @@ class Connection:
     session_id: str | None
     occurred_at: datetime
     detail: str = ""
+    simulator_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

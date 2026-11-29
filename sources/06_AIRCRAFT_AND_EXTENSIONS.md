@@ -12,8 +12,29 @@ Prioritise generic MSFS 2020 telemetry and measure support across representative
 
 ## Shared aircraft profiles
 
-The owner requested accurate true-side references and exact Logbook variant names on 25 November 2026. Keep the four original [Dashboard artwork crops](<../reference/04_REFERENCE_ASSETS/Dashboard aircraft artwork>) as design material. The shared app drawing library uses the documented model side views from Boeing's airport-planning manuals. Dashboard and Flight Details use an image only for a resolved exact model. [Drawing sources and page numbers](../bbc_efb/assets/aircraft/SOURCE_CREDITS.md)
+On 27 November 2026, the owner separated aircraft artwork from EFB development and directed removal of the current profile artwork batch. Dashboard and Flight Details show a shared placeholder image reading “aircraft artwork in development.” where approved artwork is unavailable. Any future profile image requires a resolved exact model.
 
-Store the exact known model as the flight's aircraft name and its ICAO designator as a separate value. A Boeing 737-800, Boeing 737-800BCF and Boeing 737-800BDSF may all use B738 while keeping distinct identities. A designator by itself does not establish configuration or resolve an image. The 737-800BDSF entry has no drawing until an exact side view is available. [ICAO Doc 8643](https://www.icao.int/operational-safety/doc-8643-aircraft-type-designators/search) · [Boeing 737-800BCF](https://services.boeing.com/modifications/converted-freighters/737-800-converted-freighter) · [IAI 737-800BDSF](https://heb.iai.co.il/product/b737-800bdsf-p2f-conversion/)
+### References for the aircraft artwork project
+
+On 27 November 2026, the owner shared two screenshots in the Main Development coordination chat for future aircraft artwork work. The owner has a prompt that produces consistent results. A separate artwork project has yet to be set up.
+
+- `Screenshot_131.png` shows the aircraft rendering style. Use the full nose-to-tail side profile with gear down, soft shading and enough detail to read the cargo door, engine and other features of the exact variant at Logbook card size.
+- `Screenshot_128.png` shows the card composition. The Cathay Pacific A330-300 fills the artwork area without cropping the nose or tail. The model, flight count and hours sit together in a compact row below the aircraft.
+
+Use the examples to review aircraft artwork and its presentation in a card. Final artwork selection stays with the owner.
+
+#### Owner’s artwork prompt
+
+> Create one flight-sim logbook image of a Boeing 737-800 PAX version.
+>
+> Use my attached image as the reference for the aircraft’s layout and visual style. Match its straight left-side profile, nose pointing left, white paint, soft realistic shading, and subtle panel detail. Show the entire aircraft with its landing gear down. Avoid heavy outlines, dramatic lighting, logos, and labels.
+>
+> Use reliable photos or drawings of the exact variant to check the silhouette, engines, doors, windows, wings, tail, and landing gear. Show the correct wheels for that aircraft from this angle. Draw each cabin window crisply and completely, with the correct spacing, gaps, and blanked windows for the variant.
+>
+> Deliver one 800 × 200 px PNG with a fully transparent background (alpha channel). Remove the navy backdrop and visible ground line from the reference style. Use y = 190 px from the top as an invisible baseline for tyre contact. Keep the aircraft’s natural proportions and leave enough room around the nose, tail, and wheels. Check at actual size for faded windows, extra wheels, baseline alignment, and any remaining background pixels around the aircraft.
+>
+> If I request a correction, edit only the part I explicitly approve and preserve every pixel outside that area.
+
+Store the exact known model as the flight's aircraft name and its ICAO designator as a separate value. A Boeing 737-800, Boeing 737-800BCF and Boeing 737-800BDSF may all use B738 while keeping distinct identities. A designator by itself does not establish configuration or resolve an image. [ICAO Doc 8643](https://www.icao.int/operational-safety/doc-8643-aircraft-type-designators/search) · [Boeing 737-800BCF](https://services.boeing.com/modifications/converted-freighters/737-800-converted-freighter) · [IAI 737-800BDSF](https://heb.iai.co.il/product/b737-800bdsf-p2f-conversion/)
 
 vPilot, SimBrief, VATSIM, Hoppie, weather and chart integrations remain proposals subject to provider, permission, feasibility and licensing validation. Any future commanded simulator actions require separate capability design and approval.

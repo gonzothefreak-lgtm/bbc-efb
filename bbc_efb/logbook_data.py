@@ -44,23 +44,38 @@ def _blank(value):
 def _match(incoming, candidates):
     matches = []
     possible = False
+    conflicting_arrivals = []
     for candidate, identity in candidates:
         if incoming.aircraft.casefold() != candidate.aircraft.casefold() or incoming.flight_date != candidate.flight_date:
+            continue
+        close_departure = False
+        if incoming.real_departure and candidate.real_departure:
+            delta = datetime.fromisoformat(incoming.real_departure) - datetime.fromisoformat(candidate.real_departure)
+            close_departure = abs(delta.total_seconds()) <= 600
+        if (
+            close_departure
+            and not _blank(incoming.callsign)
+            and incoming.callsign.casefold() == candidate.callsign.casefold()
+            and not _blank(incoming.departure)
+            and incoming.departure.casefold() == candidate.departure.casefold()
+            and not _blank(incoming.arrival)
+            and not _blank(candidate.arrival)
+            and incoming.arrival.casefold() != candidate.arrival.casefold()
+        ):
+            conflicting_arrivals.append(identity)
             continue
         pairs = [(getattr(incoming, key), getattr(candidate, key)) for key in IDENTITY_FIELDS]
         comparisons = [left == right for left, right in pairs if not _blank(left) and not _blank(right)]
         if comparisons and not all(comparisons):
             continue
-        if incoming.real_departure and candidate.real_departure:
-            delta = datetime.fromisoformat(incoming.real_departure) - datetime.fromisoformat(candidate.real_departure)
-            if abs(delta.total_seconds()) <= 600:
-                if comparisons:
-                    matches.append(identity)
-                else:
-                    possible = True
+        if close_departure:
+            if comparisons:
+                matches.append(identity)
+            else:
+                possible = True
         elif comparisons:
             possible = True
-    return matches, possible
+    return matches, possible, conflicting_arrivals
 
 
 def preview_csv(store, path):
@@ -70,8 +85,8 @@ def preview_csv(store, path):
     by_id = {flight.id: flight for flight in records}
     claimed = set()
     seen = set()
-    new_fields = []
-    results, changes = [], []
+    new_rows = []
+    results, changes = [], {}
     with path.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         if not reader.fieldnames or not {"flight_date", "aircraft"} <= set(reader.fieldnames):
@@ -103,10 +118,22 @@ def preview_csv(store, path):
                     continue
                 match = by_id.get(source_id) if source == "BBC EFB" else None
                 if match is None:
-                    matches, possible = _match(incoming, candidates)
-                    repeats, similar = _match(incoming, ((item, item) for item in new_fields))
-                    if len(matches) > 1 or possible or repeats or similar:
-                        results.append((number, "Review", "More than one possible report or missing matching time"))
+                    matches, possible, conflicts_with_saved = _match(incoming, candidates)
+                    repeats, similar, conflicts_in_file = _match(incoming, new_rows)
+                    if conflicts_in_file:
+                        reason = "Rows in this CSV match callsign, departure airport and departure time but disagree on arrival"
+                        for index in conflicts_in_file:
+                            earlier_number = results[index][0]
+                            results[index] = (earlier_number, "Review", reason)
+                            changes.pop(index, None)
+                        new_rows.append((incoming, len(results)))
+                        results.append((number, "Review", reason))
+                        continue
+                    if len(matches) > 1 or possible or conflicts_with_saved or repeats or similar:
+                        reason = ("Arrival conflicts with a flight matching callsign, departure airport and departure time"
+                                  if conflicts_with_saved else
+                                  "More than one possible report or missing matching time")
+                        results.append((number, "Review", reason))
                         continue
                     if matches:
                         match = matches[0]
@@ -117,7 +144,7 @@ def preview_csv(store, path):
                     results.append((number, "Duplicate", "This BBC EFB flight is already saved"))
                     continue
                 if match is None:
-                    new_fields.append(incoming)
+                    new_rows.append((incoming, len(results)))
                     result = "Add flight"
                 else:
                     fill = {}
@@ -139,12 +166,12 @@ def preview_csv(store, path):
                     claimed.add(match.id)
                 if rate is None:
                     rate_source = ""
-                changes.append(ImportChange(match, incoming, reference, rate, rate_source))
+                changes[len(results)] = ImportChange(match, incoming, reference, rate, rate_source)
                 seen.add(reference)
                 results.append((number, result, f"{incoming.flight_date} · {incoming.aircraft} · {incoming.departure} → {incoming.arrival}"))
             except (ValueError, TypeError) as error:
                 results.append((number, "Invalid", str(error)))
-    return records, results, changes
+    return records, results, list(changes.values())
 
 
 def export_csv(store, path):
